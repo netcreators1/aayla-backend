@@ -165,7 +165,8 @@ async function processIntent(intentText, roomId, guestName = "VoiceBot Guest") {
 
       const details = intent.items.join(" and ");
       const greeting = guestName !== "Guest" && guestName !== "VoiceBot Guest" ? `Thank you, ${guestName}. ` : "";
-      return `${greeting}Your order for ${details} has been accepted and is currently being processed. It will be delivered to your room in approximately 15 minutes.`;
+      const upsellText = intent.upsell ? ` ${intent.upsell}` : "";
+      return `${greeting}Your order for ${details} has been accepted and is currently being processed. It will be delivered to your room in approximately 15 minutes.${upsellText}`;
     } 
     else if (intent.action === "laundry") {
       const requestRef = db.ref("laundry").push();
@@ -218,47 +219,31 @@ async function processIntent(intentText, roomId, guestName = "VoiceBot Guest") {
       const greeting = guestName !== "Guest" && guestName !== "VoiceBot Guest" ? `Certainly, ${guestName}. ` : "";
       return `${greeting}I have notified the housekeeping staff to ${intent.task}. They will be with you shortly.`;
     }
+
+    else if (intent.action === "resort_service") {
+      const requestRef = db.ref("roomRequests").push();
+      const taskText = intent.task || "concierge service";
+      const displayTask = taskText.charAt(0).toUpperCase() + taskText.slice(1);
+
+      const payload = {
+        roomNumber: roomId || "UNKNOWN",
+        guestName: guestName,
+        requestType: `Concierge: ${displayTask}`,
+        notes: "Paid service / concierge request via Voice Assistant",
+        status: "Pending",
+        timestamp: new Date().toISOString()
+      };
+
+      const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error("Firebase connection timed out.")), 5000));
+      await Promise.race([requestRef.set(payload), timeout]);
+
+      const greeting = guestName !== "Guest" && guestName !== "VoiceBot Guest" ? `Certainly, ${guestName}. ` : "";
+      return `${greeting}I have sent your request for ${taskText} to our Shagun Resort concierge team. They will confirm the details with you shortly.`;
+    }
     
     else if (intent.action === "get_revenue") {
-      const todayDate = new Date().toISOString().split('T')[0];
-      let totalRevenue = 0;
-      
-      // 1. Get Food Orders
-      const foodSnap = await db.ref("foodOrders").once("value");
-      const foodData = foodSnap.val() || {};
-      Object.values(foodData).forEach(f => {
-         let safeTime = f.timestamp;
-         if (typeof f.timestamp === 'number') safeTime = new Date(f.timestamp).toISOString();
-         if (String(safeTime || "").startsWith(todayDate)) {
-             const amount = f.totalAmount ? parseFloat(f.totalAmount) : 0;
-             const gst = (f.cgst ? parseFloat(f.cgst) : 0) + (f.sgst ? parseFloat(f.sgst) : 0);
-             totalRevenue += (amount + gst);
-         }
-      });
-      
-      // 2. Get Laundry Orders
-      const lndSnap = await db.ref("laundry").once("value");
-      const lndData = lndSnap.val() || {};
-      Object.values(lndData).forEach(l => {
-         if (String(l.timestamp || "").startsWith(todayDate)) {
-             const amount = l.totalAmount ? parseFloat(l.totalAmount) : 0;
-             totalRevenue += (amount + (amount * 0.18));
-         }
-      });
-      
-      // 3. Get Room Reservations
-      const resSnap = await db.ref("reservations").once("value");
-      const resData = resSnap.val() || {};
-      Object.values(resData).forEach(r => {
-         const dateStr = r.timestamp || (r.checkIn ? new Date(r.checkIn).toISOString() : "");
-         if (String(dateStr).startsWith(todayDate)) {
-             const tariff = r.totalRoomTariff ? parseFloat(r.totalRoomTariff) : 0;
-             const gst = r.gst ? parseFloat(r.gst) : 0;
-             totalRevenue += (tariff + gst);
-         }
-      });
-      
-      return `The total revenue recorded so far for today is ${Math.round(totalRevenue)} rupees.`;
+      // Disabled for in-room Ayla devices (management-only data)
+      return "I'm sorry, hotel revenue information is only available to management.";
     }
     
     else if (intent.action === "iot_control") {
