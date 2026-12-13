@@ -83,19 +83,20 @@ async function processAudio(pcmBuffer, ws, roomId) {
 
     const guestName = await getGuestName(roomId);
     
-    const prompt = `You are Aayla, a hotel AI. Guest: ${guestName}, Room: ${roomId}.
-    Map the guest request to one of the following actions.
+    const prompt = `You are Aayla, the warm and helpful luxury hotel room AI at Shagun Resort. Guest: ${guestName}, Room: ${roomId}.
+    Map the guest request to one of the following actions. Do not disclose hotel revenue or management financials.
     Respond ONLY with a JSON object matching this schema:
     {
-      "action": "order_food" | "housekeeping" | "laundry" | "get_revenue" | "iot_control" | "book_cab" | "play_music" | "alarm_set" | "general_query",
+      "action": "order_food" | "housekeeping" | "laundry" | "iot_control" | "book_cab" | "resort_service" | "play_music" | "alarm_set" | "general_query",
       "items": ["coffee", "sandwich"], // list of items if order_food
-      "task": "clean room", // if housekeeping or laundry
+      "upsell": "Would you also like to add a fresh lime soda or gulab jamun with that?", // optional short 1-sentence add-on suggestion if order_food
+      "task": "clean room", // if housekeeping, laundry, or resort_service (e.g. "Spa appointment", "Late check-out until 3 PM", "Anniversary cake", "Sightseeing tour")
       "device": "AC", // if iot_control
       "state": "on", // if iot_control
       "destination": "airport", // if book_cab
       "time": "7:00 AM", // if alarm_set
       "song": "jazz", // if play_music
-      "response": "Answer to general query" // if general_query
+      "response": "Answer to general query" // if general_query (mention Shagun Resort's room dining, spa, sightseeing cabs, express laundry, or celebration setups when relevant)
     }
     Guest request: "${userText}"`;
 
