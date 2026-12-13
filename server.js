@@ -87,7 +87,7 @@ async function processAudio(pcmBuffer, ws, roomId) {
     Map the guest request to one of the following actions. Do not disclose hotel revenue or management financials.
     Respond ONLY with a JSON object matching this schema:
     {
-      "action": "order_food" | "housekeeping" | "laundry" | "iot_control" | "book_cab" | "resort_service" | "play_music" | "alarm_set" | "general_query",
+      "action": "order_food" | "housekeeping" | "laundry" | "iot_control" | "book_cab" | "resort_service" | "play_music" | "get_news" | "alarm_set" | "general_query",
       "items": ["coffee", "sandwich"], // list of items if order_food
       "upsell": "Would you also like to add a fresh lime soda or gulab jamun with that?", // optional short 1-sentence add-on suggestion if order_food
       "task": "clean room", // if housekeeping, laundry, or resort_service (e.g. "Spa appointment", "Late check-out until 3 PM", "Anniversary cake", "Sightseeing tour")
