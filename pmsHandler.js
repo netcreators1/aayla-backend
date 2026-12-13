@@ -29,6 +29,44 @@ const PUBLIC_LIQUOR_URL = "https://docs.google.com/spreadsheets/d/1t1fewWf5izb95
 let menuCache = null;
 let lastFetch = 0;
 
+const NEWS_RSS_FEEDS = [
+  "https://timesofindia.indiatimes.com/rssfeedstopstories.cms",
+  "https://feeds.bbci.co.uk/news/world/asia/india/rss.xml"
+];
+
+function decodeXmlEntities(text) {
+  return text
+    .replace(/&amp;/g, "&")
+    .replace(/&apos;|&#39;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .trim();
+}
+
+async function fetchTopHeadlines(limit = 4) {
+  for (const url of NEWS_RSS_FEEDS) {
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 3500);
+      const res = await fetch(url, { signal: controller.signal });
+      clearTimeout(timeoutId);
+      if (!res.ok) continue;
+
+      const xml = await res.text();
+      const titles = [...xml.matchAll(/<item>[\s\S]*?<title>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?<\/title>/g)]
+        .map(m => decodeXmlEntities(m[1]))
+        .filter(Boolean)
+        .slice(0, limit);
+
+      if (titles.length) return titles;
+    } catch (e) {
+      console.warn(`News RSS fetch failed for ${url}:`, e.message);
+    }
+  }
+  return [];
+}
+
 async function fetchMenuPrices() {
   const now = Date.now();
   if (menuCache && now - lastFetch < 1000 * 60 * 60) {
@@ -323,6 +361,17 @@ async function processIntent(intentText, roomId, guestName = "VoiceBot Guest") {
     else if (intent.action === "play_music") {
       const greeting = guestName !== "Guest" && guestName !== "VoiceBot Guest" ? `Okay, ${guestName}. ` : "Okay. ";
       return `${greeting}Playing ${intent.song || "music"} on your smart speaker.`;
+    }
+
+    else if (intent.action === "get_news") {
+      const headlines = await fetchTopHeadlines(4);
+      if (!headlines.length) {
+        return "I'm sorry, I couldn't fetch today's news headlines right now. Please try again in a moment.";
+      }
+      const greeting = guestName !== "Guest" && guestName !== "VoiceBot Guest" ? `${guestName}, here` : "Here";
+      const ordinals = ["First", "Second", "Third", "Fourth"];
+      const bulletin = headlines.map((h, i) => `${ordinals[i] || "Next"}: ${h}.`).join(" ");
+      return `${greeting} are today's top news headlines. ${bulletin}`;
     }
 
     else if (intent.action === "general_query") {
