@@ -10,6 +10,34 @@ const app = express();
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server });
 
+const RADIO_STATIONS = [
+  {
+    keywords: ['bhakti', 'bhajan', 'mantra', 'devotional', 'spiritual', 'shiva', 'hanuman', 'aarti'],
+    name: 'Bhakti World Radio',
+    url: 'http://hot.out.airtime.pro:8000/hot_a'
+  },
+  {
+    keywords: ['instrumental', 'classical', 'sitar', 'flute', 'relax', 'meditation', 'calm'],
+    name: 'Radio 2B India',
+    url: 'http://radio2bindia.out.airtime.pro:8000/radio2bindia_a'
+  },
+  {
+    keywords: ['retro', 'classic', 'old', '90s', '80s', '70s', 'evergreen', 'radio'],
+    name: '4Lobos Bollywood Radio',
+    url: 'http://puma.streemlion.com:4130/stream'
+  }
+];
+
+const DEFAULT_RADIO_STATION = {
+  name: 'FnF.FM Bollywood Hits',
+  url: 'http://192.99.8.192:5032/;stream'
+};
+
+function pickRadioStation(songQuery = '') {
+  const q = String(songQuery).toLowerCase();
+  return RADIO_STATIONS.find(st => st.keywords.some(k => q.includes(k))) || DEFAULT_RADIO_STATION;
+}
+
 function createWavHeader(dataLength) {
   const header = Buffer.alloc(44);
   header.write('RIFF', 0);
@@ -53,7 +81,10 @@ wss.on('connection', (ws) => {
       audioBuffer.push(message);
     }
   });
-  ws.on('close', () => console.log('ESP32 disconnected.'));
+  ws.on('close', () => {
+    if (ws.sleepTimer) clearTimeout(ws.sleepTimer);
+    console.log('ESP32 disconnected.');
+  });
 });
 
 async function processAudio(pcmBuffer, ws, roomId) {
@@ -66,9 +97,8 @@ async function processAudio(pcmBuffer, ws, roomId) {
     const formData = new FormData();
     formData.append('file', new Blob([wavBuffer], { type: 'audio/wav' }), 'audio.wav');
     formData.append('model', 'whisper-large-v3');
-    formData.append('language', 'en'); 
     formData.append('temperature', '0.0');
-    formData.append('prompt', 'A hotel guest is asking for room service or housekeeping.');
+    formData.append('prompt', 'A hotel guest at Shagun Resort speaking English, Hindi, or Hinglish.');
 
     const whisperResponse = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
       method: 'POST',
@@ -84,18 +114,22 @@ async function processAudio(pcmBuffer, ws, roomId) {
     const guestName = await getGuestName(roomId);
     
     const prompt = `You are Aayla, the warm and helpful luxury hotel room AI at Shagun Resort. Guest: ${guestName}, Room: ${roomId}.
+    Guests may speak in English, Hindi, or Hinglish. Understand Hindi/Hinglish requests accurately, and write any spoken text in clear English or Romanized Hinglish (Latin script) so text-to-speech pronounces it naturally.
     Map the guest request to one of the following actions. Do not disclose hotel revenue or management financials.
     Respond ONLY with a JSON object matching this schema:
     {
-      "action": "order_food" | "housekeeping" | "laundry" | "iot_control" | "book_cab" | "resort_service" | "play_music" | "get_news" | "alarm_set" | "general_query",
+      "action": "order_food" | "housekeeping" | "laundry" | "iot_control" | "book_cab" | "resort_service" | "play_music" | "sleep_timer" | "get_news" | "get_weather" | "toggle_dnd" | "alarm_set" | "general_query",
       "items": ["coffee", "sandwich"], // list of items if order_food
       "upsell": "Would you also like to add a fresh lime soda or gulab jamun with that?", // optional short 1-sentence add-on suggestion if order_food
       "task": "clean room", // if housekeeping, laundry, or resort_service (e.g. "Spa appointment", "Late check-out until 3 PM", "Anniversary cake", "Sightseeing tour")
       "device": "AC", // if iot_control
       "state": "on", // if iot_control
       "destination": "airport", // if book_cab
+      "city": "New Delhi", // optional city name if get_weather
+      "enabled": true, // true or false if toggle_dnd
+      "minutes": 20, // number of minutes if sleep_timer
       "time": "7:00 AM", // if alarm_set
-      "song": "jazz", // if play_music
+      "song": "bollywood", // if play_music (e.g. "bollywood", "retro", "instrumental", "bhakti", "radio")
       "response": "Answer to general query" // if general_query (mention Shagun Resort's room dining, spa, sightseeing cabs, express laundry, or celebration setups when relevant)
     }
     Guest request: "${userText}"`;
@@ -146,14 +180,31 @@ async function processAudio(pcmBuffer, ws, roomId) {
     
     ws.send(JSON.stringify({ type: 'audio_end' }));
 
+    // Parse intent for post-TTS device actions (music, DND, sleep timer)
+    let parsedIntent = {};
+    try { parsedIntent = JSON.parse(intentJSON); } catch (e) {}
+
     // If the intent was music, trigger the ESP8266Audio MP3 stream!
-    if (intentJSON.includes('"play_music"')) {
+    if (parsedIntent.action === 'play_music') {
+      const station = pickRadioStation(parsedIntent.song || userText);
+      ws.send(JSON.stringify({ type: 'trace', message: `Selected Radio: ${station.name} (${station.url})` }));
       setTimeout(() => {
         ws.send(JSON.stringify({ 
           type: 'music', 
-          url: 'http://192.99.8.192:5032/;stream' // FnF.FM Bollywood Hits
+          url: station.url
         }));
       }, 800); // Wait for TTS to finish speaking before handing over I2S driver
+    } else if (parsedIntent.action === 'toggle_dnd') {
+      const enabled = parsedIntent.enabled !== false;
+      setTimeout(() => {
+        if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'dnd', enabled }));
+      }, 800);
+    } else if (parsedIntent.action === 'sleep_timer') {
+      const mins = Math.max(1, Math.min(180, parseInt(parsedIntent.minutes, 10) || 20));
+      if (ws.sleepTimer) clearTimeout(ws.sleepTimer);
+      ws.sleepTimer = setTimeout(() => {
+        if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'stop_music' }));
+      }, mins * 60 * 1000);
     }
 
   } catch (error) {
